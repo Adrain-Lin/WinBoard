@@ -52,7 +52,7 @@ namespace WinBoard {
         [DataMember] public string City="广州";
         [DataMember] public double Latitude=23.1291;
         [DataMember] public double Longitude=113.2644;
-        public void Normalize(){Windows=Windows??new List<WidgetState>();foreach(var kind in new[]{"clock","weather","notes","control"})if(!Windows.Any(w=>w.Kind==kind))Windows.Add(new WidgetState{Kind=kind});foreach(var state in Windows){state.Appearance=Appearance.Normalize(state.Appearance,"深色");state.Normalize();}Notes=Notes??"";if(string.IsNullOrEmpty(City)){City="广州";Latitude=23.1291;Longitude=113.2644;}}
+        public void Normalize(){Windows=Windows??new List<WidgetState>();foreach(var kind in new[]{"clock","weather","notes","control","devices"})if(!Windows.Any(w=>w.Kind==kind))Windows.Add(new WidgetState{Kind=kind});foreach(var state in Windows){state.Appearance=Appearance.Normalize(state.Appearance,"深色");state.Normalize();}Notes=Notes??"";if(string.IsNullOrEmpty(City)){City="广州";Latitude=23.1291;Longitude=113.2644;}}
     }
     [DataContract] public class WeatherCurrent {
         [DataMember] public string time;
@@ -99,7 +99,7 @@ namespace WinBoard {
         static readonly string WeatherFile=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"data","weather-cache.json");
         [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
         static HttpClient CreateClient(){ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;var c=new HttpClient();c.Timeout=TimeSpan.FromSeconds(15);c.DefaultRequestHeaders.UserAgent.ParseAdd("WinBoard/3.0");return c;}
-        string WidgetTitle(string kind){return kind=="clock"?"时钟":kind=="weather"?"天气":kind=="notes"?"备忘录":"控制中心";}
+        string WidgetTitle(string kind){return kind=="clock"?"时钟":kind=="weather"?"天气":kind=="notes"?"备忘录":kind=="devices"?"设备电量":"控制中心";}
         TextBlock WText(string value,double size,string color="#F5F1F8"){return Text(value,size,Hex(color));}
         Button WButton(string label,Action action){var b=Btn(label,action);b.Foreground=Hex("#F5F1F8");b.Background=Hex("#3B3546");b.BorderBrush=Hex("#575061");b.Padding=new Thickness(11,7,11,7);return b;}
         void StartWidgets(){
@@ -127,6 +127,7 @@ namespace WinBoard {
             }else if(kind=="notes"){
                 var content=new StackPanel();BuildNotes(content);host.Content=content;host.SizeChanged+=(s,e)=>{if(noteEditor!=null)noteEditor.Height=Math.Max(80,host.ActualHeight-40);};
             }
+            if(kind=="devices")BuildDeviceBattery(w,host);
             AddWidgetResizeEdges(w,state,shell);
             ApplyWidgetAppearance(kind);
             var appearanceMenu=new ContextMenu();AddWidgetLockMenu(appearanceMenu,state);AddWidgetHeaderMenu(appearanceMenu,state);Menu(appearanceMenu,kind=="clock"?"时钟样式与大小":"组件大小",()=>WidgetSettings(kind));Menu(appearanceMenu,"外观设置",()=>AppearanceSettings(kind));surface.ContextMenu=appearanceMenu;
@@ -183,7 +184,7 @@ namespace WinBoard {
             return percent+" · 使用电池";
         }
         void BuildNotes(StackPanel panel){
-            noteEditor=new TextBox{Text=prefs.Widgets.Notes,Height=195,AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Brushes.Transparent,Foreground=Hex("#F7EFE2"),CaretBrush=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(1),FontSize=15};
+            noteEditor=new TextBox{Text=prefs.Widgets.Notes,Height=195,AcceptsReturn=true,AcceptsTab=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Hidden,Background=Brushes.Transparent,Foreground=Hex("#F7EFE2"),CaretBrush=Brushes.White,BorderThickness=new Thickness(0),Padding=new Thickness(1),FontSize=15};
             System.Windows.Automation.AutomationProperties.SetName(noteEditor,"备忘录内容");noteEditor.ToolTip="随手记录，输入后自动保存到本机";panel.Children.Add(noteEditor);
             noteStatus=WText(string.IsNullOrEmpty(prefs.Widgets.Notes)?"随手记点什么，输入后自动保存":"已保存到本机",11,"#C6BAA7");noteStatus.Margin=new Thickness(0,12,0,0);panel.Children.Add(noteStatus);
             noteSaveTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(600)};noteSaveTimer.Tick+=(s,e)=>{noteSaveTimer.Stop();FlushNote();};

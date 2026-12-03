@@ -75,7 +75,15 @@ namespace WinBoard {
         FrameworkElement DockTileImage(string path,bool restore) {
             if(restore)return new Image{Source=AppBrand.Image,Width=36,Height=36,Stretch=Stretch.Uniform};
             var bitmap=GetIcon(path);
-            if(bitmap!=null)return new Image{Source=bitmap,Width=34,Height=34,Stretch=Stretch.Uniform};
+            if(bitmap!=null){
+                var icon=new Image{Source=bitmap,Width=34,Height=34,Stretch=Stretch.Uniform};
+                string[] identities;
+                if(dockTargets.TryGetValue(path,out identities)&&identities.Any(id=>string.Equals(id,"app:openai.codex_2p2nqsd0c76g0!app",StringComparison.OrdinalIgnoreCase))){
+                    icon.Width=25;icon.Height=25;
+                    return new Border{Width=34,Height=34,CornerRadius=new CornerRadius(9),Background=Hex("#22252D"),Child=icon};
+                }
+                return icon;
+            }
             return DockSymbol("launch");
         }
         DockMotion MakeDockTile(string name,string path,bool restore,Action action,System.Windows.Media.Imaging.BitmapSource windowIcon=null) {
@@ -213,14 +221,26 @@ namespace WinBoard {
             var menu=new ContextMenu();TrackDockMenu(menu);
             menu.Opened+=(s,e)=>{
                 menu.Items.Clear();
+                string launch=entry.Pin!=null?entry.Pin.Path:entry.App.Path;
+                string exe=DockExecutable(entry);
+                Menu(menu,"打开",()=>{if(entry.App!=null&&entry.App.Windows.Count==1)OpenDockWindow(entry,entry.App.Windows[0],false);else OpenDockEntry(entry);});
+                if(exe!=null)AddRecentAppFiles(menu,launch,exe);
+                if(entry.App!=null&&exe!=null&&!string.Equals(System.IO.Path.GetFileName(exe),"explorer.exe",StringComparison.OrdinalIgnoreCase)) {
+                    if(ApplicationTray.Supports(exe))Menu(menu,"应用托盘菜单",()=>{
+                        if(!ApplicationTray.Click(exe,true))MessageBox.Show(this,"未能打开该应用的托盘菜单。","WinBoard");
+                    });
+                    Menu(menu,"退出应用",()=>RequestAppExit(exe,false));
+                    Menu(menu,"强制结束",()=>RequestAppExit(exe,true));
+                }
+                menu.Items.Add(new Separator());
                 if(entry.App!=null)foreach(var w in entry.App.Windows){var window=w;Menu(menu,window.Title,()=>OpenDockWindow(entry,window,false));}
-                Menu(menu,"向左移动",()=>MoveDockEntry(entry,-1));Menu(menu,"向右移动",()=>MoveDockEntry(entry,1));
+                if(System.IO.File.Exists(launch))Menu(menu,"打开文件所在位置",()=>Reveal(launch));
                 if(entry.Pin==null && !string.IsNullOrEmpty(entry.App.Path))Menu(menu,"固定到紧凑栏",()=>{entry.Pin=new Shortcut{Name=entry.Name,Path=entry.App.Path};entry.Target=entry.App.Identities.ToArray();SaveDockOrder();Build();});
                 if(entry.Pin!=null && entry.Pin.Path!=DockEntries.Dashboard)Menu(menu,entry.App==null?"从紧凑栏移除":"取消固定",()=>{
                     if(entry.App!=null)entry.Pin=null;else dockEntries.Remove(entry);SaveDockOrder();Build();
                 });
                 if(entry.Pin!=null&&!entry.Separator&&entry.Pin.Path!=DockEntries.Dashboard)Menu(menu,"打开新窗口 / 启动",()=>Launch(entry.Pin.Path));
-                Menu(menu,"添加应用…",BrowseDockApps);AddTaskbarMenu(menu,false);
+
             };
             return menu;
         }
@@ -262,8 +282,7 @@ namespace WinBoard {
                 if(paths==null||paths.Length==0||paths.Any(path=>!System.IO.Path.IsPathRooted(path)||
                     (!System.IO.File.Exists(path)&&!System.IO.Directory.Exists(path))))return;
                 string app=entry.Pin!=null?entry.Pin.Path:entry.App.Path;
-                var start=new System.Diagnostics.ProcessStartInfo(app,string.Join(" ",paths.Select(QuoteDropPath))){UseShellExecute=true};
-                StartShellTarget(start);
+                OpenAppFiles(app,DockExecutable(entry)??app,paths);
                 e.Effects=DragDropEffects.Copy;
             } catch(Exception ex){MessageBox.Show(this,ex.Message,"使用应用打开");}
         }
@@ -276,14 +295,14 @@ namespace WinBoard {
             ApplyDockStyle();
             root.Background=Brushes.Transparent;
             main=null;search=null;date=null;
-            Topmost=prefs.Topmost||prefs.HideTaskbarWhileRunning||prefs.AutoHideDock;
+            Topmost=prefs.Topmost||prefs.HideTaskbarWhileRunning||prefs.AutoHideDock||prefs.HideDockForAnyApp;
             SyncDockEntries();EnsureRunningMonitor();EnsureDockAutoHide();
             var motions=new List<DockMotion>();
             var row=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(12,0,12,0)};root.Children.Add(row);
             var appRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,dockTopPadding,0,dockBottomPadding)};
             // Reserve the tray button, row margins and surface border in both sizing paths.
             const double trayWidth=36,trayGap=2,rowMargin=24;
-            var startButton=Btn("",()=>System.Windows.Forms.SendKeys.SendWait("^{ESC}"));
+            var startButton=Btn("",ToggleSystemStart);
             var logo=new System.Windows.Controls.Primitives.UniformGrid{Rows=2,Columns=2,Width=23,Height=23};
             for(int i=0;i<4;i++)logo.Children.Add(new Border{Background=Hex("#48BAFF"),Margin=new Thickness(.6)});
             startButton.Content=logo;startButton.ToolTip="开始";startButton.Width=38;startButton.Height=48;
@@ -319,7 +338,12 @@ namespace WinBoard {
                 };
                 EnableDockDrag(motion.Button,entry);motion.Button.ContextMenu=EntryMenu(entry);appRow.Children.Add(motion.Button);
             }
-            Button trayButton=null;trayButton=Btn("",()=>ToggleBackgroundApps(trayButton));trayButton.Content=new TextBlock{Text="\uE70E",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=18,Foreground=TextColor,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            Button trayButton=null;trayButton=Btn("",()=>ToggleBackgroundApps(trayButton));trayButton.Content=new Border{
+                Width=30,Height=30,CornerRadius=new CornerRadius(15),Background=Hex("#22252D"),
+                Child=new System.Windows.Shapes.Path{Data=Geometry.Parse("M 0,6 L 7,0 L 14,6"),Stroke=Brushes.White,StrokeThickness=2.4,
+                    StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,
+                    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}
+            };
             trayButton.Width=trayWidth;trayButton.Height=48;trayButton.Padding=new Thickness(0);trayButton.Margin=new Thickness(trayGap,dockTopPadding,0,dockBottomPadding);trayButton.Background=Brushes.Transparent;trayButton.BorderThickness=new Thickness(0);trayButton.ToolTip="后台程序";
             System.Windows.Automation.AutomationProperties.SetName(trayButton,"后台程序");row.Children.Add(trayButton);
             row.MouseMove+=(s,e)=>{foreach(var motion in motions){double x=e.GetPosition(motion.Button).X-motion.Button.ActualWidth/2;double target=e.LeftButton==MouseButtonState.Pressed?1:1+.30*Math.Max(0,1-Math.Abs(x)/85);AnimateDockIcon(motion,target);}};
@@ -373,13 +397,15 @@ namespace WinBoard {
             AddDockStyleMenu(menu);
             var positionLock=new MenuItem{Header="锁定紧凑栏位置",IsCheckable=true,IsChecked=prefs.DockPositionLocked};menu.Items.Add(positionLock);
             positionLock.Click+=(s,e)=>{prefs.DockPositionLocked=positionLock.IsChecked;var dock=dashboardHost!=null?this:dockHost;if(dock!=null)dock.RememberDockPosition();Save();RefreshDockPreferences();};
+            var anyAppHide=new MenuItem{Header="使用其他应用时自动隐藏紧凑栏",IsCheckable=true,IsChecked=prefs.HideDockForAnyApp};menu.Items.Add(anyAppHide);
+            anyAppHide.Click+=(s,e)=>{prefs.HideDockForAnyApp=anyAppHide.IsChecked;RefreshDockPreferences();Save();};
             var dockHide=new MenuItem{Header="窗口最大化或全屏时自动隐藏紧凑栏",IsCheckable=true,IsChecked=prefs.AutoHideDock};menu.Items.Add(dockHide);
             dockHide.Click+=(s,e)=>{prefs.AutoHideDock=dockHide.IsChecked;RefreshDockPreferences();Save();};
             var full=new MenuItem{Header="运行时完全隐藏 Windows 任务栏",IsCheckable=true};menu.Items.Add(full);
             full.Click+=(s,e)=>{SetFullTaskbarHide(full.IsChecked);full.IsChecked=(dashboardHost??this).taskbarGuard.Active;};
             var toggle=new MenuItem{Header="自动隐藏 Windows 任务栏",IsCheckable=true};
             menu.Items.Add(toggle);
-            Action sync=()=>{positionLock.IsChecked=prefs.DockPositionLocked;dockHide.IsChecked=prefs.AutoHideDock;full.IsChecked=(dashboardHost??this).taskbarGuard.Active;toggle.IsChecked=WindowsTaskbar.AutoHide;toggle.IsEnabled=!full.IsChecked;};sync();
+            Action sync=()=>{anyAppHide.IsChecked=prefs.HideDockForAnyApp;positionLock.IsChecked=prefs.DockPositionLocked;dockHide.IsChecked=prefs.AutoHideDock;full.IsChecked=(dashboardHost??this).taskbarGuard.Active;toggle.IsChecked=WindowsTaskbar.AutoHide;toggle.IsEnabled=!full.IsChecked;};sync();
             if(refreshOnOpen)menu.Opened+=(s,e)=>sync();
             toggle.Click+=(s,e)=>{
                 if(!WindowsTaskbar.SetAutoHide(toggle.IsChecked))MessageBox.Show(this,"任务栏设置未生效，请在 Windows 设置 → 个性化 → 任务栏 → 任务栏行为中修改。","WinBoard");

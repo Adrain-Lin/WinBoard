@@ -55,6 +55,15 @@ namespace WinBoard {
             IntPtr process=OpenProcess(0x1000,false,id);if(process==IntPtr.Zero)return null;
             try{uint size=1024;var text=new StringBuilder((int)size);return GetApplicationUserModelId(process,ref size,text)==0?text.ToString():null;}finally{CloseHandle(process);}
         }
+        internal static string PackageLaunchId(string path){
+            foreach(var process in Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(path)))using(process){
+                uint id=(uint)process.Id;
+                if(!string.Equals(ProcessPath(id),path,StringComparison.OrdinalIgnoreCase))continue;
+                var appId=ProcessAppId(id);
+                if(AppIdentity(appId)!=null)return appId;
+            }
+            return null;
+        }
         static Dictionary<uint,ProcessEntry> ProcessTree() {
             var result=new Dictionary<uint,ProcessEntry>();IntPtr snapshot=CreateToolhelp32Snapshot(2,0);if(snapshot==new IntPtr(-1))return result;
             try{var entry=new ProcessEntry{Size=(uint)Marshal.SizeOf(typeof(ProcessEntry))};if(Process32FirstW(snapshot,ref entry))do{result[entry.Id]=entry;}while(Process32NextW(snapshot,ref entry));}finally{CloseHandle(snapshot);}return result;
@@ -106,8 +115,21 @@ namespace WinBoard {
                 uint application=ApplicationProcess(pid,path,tree);
                 if(application!=pid){string parentPath;if(!paths.TryGetValue(application,out parentPath)){parentPath=ProcessPath(application);paths[application]=parentPath;}if(!string.IsNullOrEmpty(parentPath)){pid=application;path=parentPath;}}
                 string appId;if(!appIds.TryGetValue(pid,out appId)){appId=AppIdentity(ProcessAppId(pid));appIds[pid]=appId;}
-                string shellIdentity=null;if(string.Equals(System.IO.Path.GetFileName(path),"explorer.exe",StringComparison.OrdinalIgnoreCase)&&(cls.ToString()=="CabinetWClass"||cls.ToString()=="ExploreWClass"))shellWindows.TryGetValue(window.ToInt64(),out shellIdentity);
-                string pathId=PathIdentity(path),key=shellIdentity??appId??pathId??"window:"+window.ToInt64();
+                string shellIdentity=null;
+                string executable=System.IO.Path.GetFileName(path);
+                if(string.Equals(executable,"SystemSettings.exe",StringComparison.OrdinalIgnoreCase)||
+                    string.Equals(appId,"app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",StringComparison.OrdinalIgnoreCase)){
+                    shellIdentity=ShellEntries.Settings;
+                }else if(cls.ToString()=="CabinetWClass"||cls.ToString()=="ExploreWClass"){
+                    // Explorer can show its window before the shell exposes its folder identity.
+                    if(!shellWindows.TryGetValue(window.ToInt64(),out shellIdentity))return true;
+                }
+                string pathId=PathIdentity(path);
+                // Do not publish a generic file tile for a frame whose application
+                // has not been resolved yet. The next scan can attach it to its pin.
+                if(shellIdentity==null&&(pathId==null&&appId==null||
+                    string.Equals(executable,"ApplicationFrameHost.exe",StringComparison.OrdinalIgnoreCase)))return true;
+                string key=shellIdentity??appId??pathId;
                 RunningApp app;if(!groups.TryGetValue(key,out app)) {
                     app=new RunningApp{Key=key,Path=shellIdentity??path,Name=shellIdentity==null?(string.IsNullOrEmpty(path)?title.ToString():System.IO.Path.GetFileNameWithoutExtension(path)):ShellEntries.Name(shellIdentity)};
                     groups.Add(key,app);
@@ -116,6 +138,16 @@ namespace WinBoard {
                 app.Windows.Add(new RunningWindow{Handle=window,Title=title.ToString()});return true;
             },IntPtr.Zero);
             return groups.Values.OrderBy(a=>a.Key,StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        public static bool IsWeChat(string path){
+            string name=System.IO.Path.GetFileName(path);
+            return string.Equals(name,"Weixin.exe",StringComparison.OrdinalIgnoreCase)||string.Equals(name,"WeChat.exe",StringComparison.OrdinalIgnoreCase);
+        }
+        internal static bool IsAppInForeground(string executable){
+            IntPtr window=GetForegroundWindow();
+            uint pid;
+            return CanActivate(window)&&!IsIconic(window)&&GetWindowThreadProcessId(window,out pid)!=0&&
+                string.Equals(ProcessPath(pid),executable,StringComparison.OrdinalIgnoreCase);
         }
         public static bool CanActivate(IntPtr window) {
             if(!IsWindow(window)||!IsWindowVisible(window))return false;

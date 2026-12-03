@@ -66,6 +66,14 @@ namespace WinBoard {
             },IntPtr.Zero);
             return hide;
         }
+        public static bool IsOtherApplicationActive(IntPtr window,uint ownProcess){
+            if(window==IntPtr.Zero)return false;
+            IntPtr root=GetAncestor(window,2);
+            if(root==IntPtr.Zero)root=window;
+            uint pid;GetWindowThreadProcessId(root,out pid);
+            Rect bounds;
+            return pid!=ownProcess&&VisibleBounds(root,out bounds);
+        }
         public static bool ShouldHide(IntPtr foreground,IntPtr dock,uint ownProcess) {
             if(foreground==IntPtr.Zero||dock==IntPtr.Zero)return false;
             uint process;GetWindowThreadProcessId(foreground,out process);if(process==ownProcess)return false;
@@ -98,18 +106,62 @@ namespace WinBoard {
             dockHideTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
             dockHideTimer.Tick+=(s,e)=>CheckDockAutoHide();dockHideTimer.Start();
         }
-        bool CoveringApplicationActive() {return DockOcclusion.ShouldHide(RunningApps.GetForegroundWindow(),new WindowInteropHelper(this).Handle,(uint)Process.GetCurrentProcess().Id);}
+        bool CoveringApplicationActive() {
+            if(prefs.HideDockForAnyApp)return DockOcclusion.IsOtherApplicationActive(RunningApps.GetForegroundWindow(),(uint)Process.GetCurrentProcess().Id);
+            return DockOcclusion.ShouldHide(RunningApps.GetForegroundWindow(),new WindowInteropHelper(this).Handle,(uint)Process.GetCurrentProcess().Id);}
+        void EnsureDockOnScreen() {
+            if(!compact||quitting)return;
+            var source=PresentationSource.FromVisual(this);
+            double scaleX=source==null?1:source.CompositionTarget.TransformToDevice.M11;
+            double scaleY=source==null?1:source.CompositionTarget.TransformToDevice.M22;
+            double dipTop=(dockAutoHidden||dockAutoAnimating)?dockVisibleTop:Top;
+            double w=ActualWidth>0?ActualWidth:Math.Max(MinWidth,Width);
+            double h=ActualHeight>0?ActualHeight:Math.Max(MinHeight,Height);
+            var physRect=new System.Drawing.Rectangle(
+                (int)Math.Round(Left*scaleX),
+                (int)Math.Round(dipTop*scaleY),
+                Math.Max(1,(int)Math.Round(w*scaleX)),
+                Math.Max(1,(int)Math.Round(h*scaleY)));
+            bool onAnyScreen=false;
+            foreach(var screen in Forms.Screen.AllScreens) {
+                var inter=System.Drawing.Rectangle.Intersect(physRect,screen.Bounds);
+                if(inter.Width>=Math.Min(physRect.Width,80)&&inter.Height>=Math.Min(physRect.Height,30)) {
+                    onAnyScreen=true;
+                    break;
+                }
+            }
+            if(!onAnyScreen) {
+                var area=SystemParameters.WorkArea;
+                double newLeft=prefs.DockX.HasValue?Math.Max(area.Left,Math.Min(prefs.DockX.Value,area.Right-w)):area.Left+(area.Width-w)/2;
+                double newTop=prefs.DockY.HasValue?Math.Max(area.Top,Math.Min(prefs.DockY.Value-dockTopPadding,area.Bottom-h)):area.Bottom-h-12;
+                Left=newLeft;
+                dockVisibleTop=newTop;
+                if(!dockAutoHidden&&!dockAutoAnimating)Top=newTop;
+                dockScreen=Forms.Screen.PrimaryScreen.Bounds;
+                double invY=source==null?1:source.CompositionTarget.TransformFromDevice.M22;
+                dockHiddenTop=Math.Max(newTop+h+8,dockScreen.Bottom*invY+2);
+            }
+        }
         void RememberDockRevealArea() {
+            EnsureDockOnScreen();
             DockRect rect;if(!GetWindowRect(new WindowInteropHelper(this).Handle,out rect))return;
-            dockScreen=Forms.Screen.FromRectangle(new System.Drawing.Rectangle(rect.Left,rect.Top,Math.Max(1,rect.Right-rect.Left),Math.Max(1,rect.Bottom-rect.Top))).Bounds;
+            var bounds=new System.Drawing.Rectangle(rect.Left,rect.Top,Math.Max(1,rect.Right-rect.Left),Math.Max(1,rect.Bottom-rect.Top));
+            dockScreen=Forms.Screen.FromRectangle(bounds).Bounds;
             var source=PresentationSource.FromVisual(this);double scale=source==null?1:source.CompositionTarget.TransformFromDevice.M22;
-            dockVisibleTop=Top;dockHiddenTop=Top+(dockScreen.Bottom-rect.Top)*scale+2;
+            dockVisibleTop=Top;
+            double h=ActualHeight>0?ActualHeight:Math.Max(MinHeight,Height);
+            dockHiddenTop=Math.Max(Top+h+4,Top+(dockScreen.Bottom-rect.Top)*scale+2);
         }
         void CheckDockAutoHide() {
             if(quitting||!compact||switchingMode)return;
-            if(!prefs.AutoHideDock){if(dockAutoHidden)RevealAutoHiddenDock();return;}
+            if(!dockAutoHidden&&!dockAutoAnimating&&IsVisible)EnsureDockOnScreen();
+            if(!prefs.AutoHideDock&&!prefs.HideDockForAnyApp){if(dockAutoHidden)RevealAutoHiddenDock();return;}
             if(!dockAutoHidden&&!dockAutoAnimating&&IsVisible)RememberDockRevealArea();
-            DockPoint cursor;bool edge=GetCursorPos(out cursor)&&cursor.X>=dockScreen.Left&&cursor.X<dockScreen.Right&&cursor.Y>=dockScreen.Bottom-3&&cursor.Y<dockScreen.Bottom;
+            if(dockScreen.IsEmpty||!Forms.Screen.AllScreens.Any(s=>s.Bounds==dockScreen)) {
+                EnsureDockOnScreen();
+                if(dockScreen.IsEmpty)dockScreen=Forms.Screen.PrimaryScreen.Bounds;
+            }
+            DockPoint cursor;bool edge=GetCursorPos(out cursor)&&cursor.X>=dockScreen.Left&&cursor.X<dockScreen.Right&&cursor.Y>=dockScreen.Bottom-6&&cursor.Y<=dockScreen.Bottom;
             bool dialogOpen=Application.Current.Windows.Cast<Window>().Any(w=>w!=this&&w.Owner==this&&w.IsVisible);
             bool keep=edge||IsMouseOver||dockDragging||dockMenuOpen||dialogOpen||!CoveringApplicationActive();
             if(keep){dockLeaveSince=DateTime.MinValue;if(dockAutoHidden)RevealAutoHiddenDock();return;}
@@ -129,10 +181,11 @@ namespace WinBoard {
             BeginAnimation(TopProperty,animation);
         }
         void RevealAutoHiddenDock() {
+            EnsureDockOnScreen();
             if(!dockAutoHidden)return;
             dockAutoHidden=false;dockLeaveSince=DateTime.MinValue;dockKeepUntil=DateTime.UtcNow.AddMilliseconds(900);
             if(!IsVisible){Top=dockHiddenTop;bool activated=ShowActivated;ShowActivated=false;Show();ShowActivated=activated;}
-            Topmost=prefs.Topmost||prefs.HideTaskbarWhileRunning||prefs.AutoHideDock;
+            Topmost=prefs.Topmost||prefs.HideTaskbarWhileRunning||prefs.AutoHideDock||prefs.HideDockForAnyApp;
             AnimateDockTop(dockVisibleTop,()=>{});
         }
         void ResetDockAutoHide() {

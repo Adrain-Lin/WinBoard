@@ -73,8 +73,8 @@ namespace WinBoard {
             StackPanel panel;var dialog=Dialog("独立外观设置",690,out panel);appearanceDialog=dialog;dialog.Width=540;
             panel.Children.Add(Text("分别设置每个窗口",23,TextColor));
             var hint=Text("液态玻璃使用系统背景模糊与高光。修改即时预览、自动保存。",12,Muted);hint.Margin=new Thickness(0,10,0,16);panel.Children.Add(hint);
-            string[] keys={"dashboard","compact","clock","weather","notes","control"};
-            var target=new ComboBox{ItemsSource=new[]{"大窗口","紧凑栏","时钟","天气","备忘录","控制中心"},SelectedIndex=Array.IndexOf(keys,initial),Margin=new Thickness(0,0,0,16),Padding=new Thickness(8)};
+            string[] keys={"dashboard","compact","clock","weather","notes","control","devices"};
+            var target=new ComboBox{ItemsSource=new[]{"大窗口","紧凑栏","时钟","天气","备忘录","控制中心","设备电量"},SelectedIndex=Array.IndexOf(keys,initial),Margin=new Thickness(0,0,0,16),Padding=new Thickness(8)};
             System.Windows.Automation.AutomationProperties.SetName(target,"设置对象");panel.Children.Add(target);
             var editor=new StackPanel();panel.Children.Add(editor);
             Action populate=null;

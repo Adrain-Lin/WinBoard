@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -79,6 +79,16 @@ namespace WinBoard {
                 Button settings=null;settings=WidgetAction("settings","天气设置",()=>{settings.ContextMenu.PlacementTarget=settings;settings.ContextMenu.IsOpen=true;});
                 var menu=new ContextMenu();AddWidgetLockMenu(menu,state);Menu(menu,"选择城市",ChooseCity);Menu(menu,"组件大小",()=>WidgetSettings(kind));Menu(menu,"天气外观",()=>AppearanceSettings(kind));Menu(menu,"数据来源：Open-Meteo",()=>Launch("https://open-meteo.com/"));settings.ContextMenu=menu;actions.Children.Add(settings);
                 actions.Children.Add(WidgetAction("refresh","刷新天气",StartWeatherRefresh));
+            }else if(kind=="devices"){
+                Button settings=null;
+                settings=WidgetAction("settings","设备电量设置",()=>{settings.ContextMenu.PlacementTarget=settings;settings.ContextMenu.IsOpen=true;});
+                var menu=new ContextMenu();
+                AddWidgetLockMenu(menu,state);
+                Menu(menu,"组件大小",()=>WidgetSettings(kind));
+                Menu(menu,"组件外观",()=>AppearanceSettings(kind));
+                Menu(menu,"蓝牙设置",()=>Launch("ms-settings:bluetooth"));
+                settings.ContextMenu=menu;
+                actions.Children.Add(settings);
             }else actions.Children.Add(WidgetAction("settings",WidgetTitle(kind)+"设置",()=>WidgetSettings(kind)));
             actions.Children.Add(WidgetAction("close","关闭"+WidgetTitle(kind),()=>HideWidget(kind)));
             header.SizeChanged+=(s,e)=>{bool narrow=header.ActualWidth<220;grip.Width=narrow?32:44;foreach(Button action in actions.Children){action.Width=narrow?24:28;action.Margin=new Thickness(narrow?1:2,0,0,0);}};

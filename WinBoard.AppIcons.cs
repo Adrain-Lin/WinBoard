@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -18,7 +18,14 @@ namespace WinBoard {
   [ComImport,Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface Factory{[PreserveSig]int GetImage(Size size,uint flags,out IntPtr bitmap);}
   [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern int SHCreateItemFromParsingName(string name,IntPtr bind,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out Factory factory);
   [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr value);
-  public static BitmapSource Load(string appId){var native=Unplated(appId);if(native!=null)return native;Factory factory=null;IntPtr bitmap=IntPtr.Zero;try{var iid=typeof(Factory).GUID;if(SHCreateItemFromParsingName("shell:AppsFolder\\"+appId,IntPtr.Zero,ref iid,out factory)!=0)return null;if(factory.GetImage(new Size{Width=64,Height=64},0x104,out bitmap)!=0||bitmap==IntPtr.Zero)return null;var image=Imaging.CreateBitmapSourceFromHBitmap(bitmap,IntPtr.Zero,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());image.Freeze();return image;}catch{return null;}finally{if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);if(factory!=null)Marshal.ReleaseComObject(factory);}}
+  public static BitmapSource Load(string appId){
+   // Keep the user's chosen white ChatGPT icon stable across Store package updates.
+   if(string.Equals(appId,"OpenAI.Codex_2p2nqsd0c76g0!App",StringComparison.OrdinalIgnoreCase)){
+    using(var stream=typeof(RegisteredAppIcon).Assembly.GetManifestResourceStream("WinBoard.ChatGPTWhite.png")){
+     if(stream!=null){var fixedIcon=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);fixedIcon.Freeze();return fixedIcon;}
+    }
+   }
+   var native=Unplated(appId);if(native!=null)return native;Factory factory=null;IntPtr bitmap=IntPtr.Zero;try{var iid=typeof(Factory).GUID;if(SHCreateItemFromParsingName("shell:AppsFolder\\"+appId,IntPtr.Zero,ref iid,out factory)!=0)return null;if(factory.GetImage(new Size{Width=64,Height=64},0x104,out bitmap)!=0||bitmap==IntPtr.Zero)return null;var image=Imaging.CreateBitmapSourceFromHBitmap(bitmap,IntPtr.Zero,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());image.Freeze();return image;}catch{return null;}finally{if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);if(factory!=null)Marshal.ReleaseComObject(factory);}}
  }
  public partial class Board {
   readonly HashSet<string> requestedAppIcons=new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -35,7 +35,7 @@ namespace WinBoard {
         readonly StackPanel row=new StackPanel{Orientation=Orientation.Horizontal};
         readonly DispatcherTimer leaveTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(150)};
         int page,columns,away;
-        bool interactive;
+        bool interactive,closing;
         public DockPreviewWindow(Window owner,Button button,List<RunningWindow> items,Action<RunningWindow> action,bool clicked){
             Owner=owner;anchor=button;windows=items;select=action;interactive=clicked;
             Title="WinBoard · 窗口预览";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
@@ -64,23 +64,42 @@ namespace WinBoard {
             Loaded+=(s,e)=>{Draw();leaveTimer.Start();};
             leaveTimer.Tick+=(s,e)=>{if(interactive)return;away=IsMouseOver||anchor.IsMouseOver?0:away+1;if(away>=3)Close();};
             KeyDown+=(s,e)=>{if(e.Key==Key.Escape)Close();};
-            Deactivated+=(s,e)=>{if(interactive)Close();};
+            Deactivated+=(s,e)=>{if(interactive&&!closing)SafeClose();};
             Closed+=(s,e)=>{leaveTimer.Stop();Release();};
         }
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e){closing=true;base.OnClosing(e);closing=!e.Cancel;}
+        public void SafeClose(){if(closing)return;closing=true;try{Close();}catch(InvalidOperationException){}}
         public void FocusPreview(){interactive=true;Activate();}
         void Release(){foreach(var handle in handles)DwmUnregisterThumbnail(handle);handles.Clear();}
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wp,IntPtr lp);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
         void Draw(){
             Release();row.Children.Clear();
             var frames=new List<TextBlock>();
             for(int index=page*columns;index<Math.Min(windows.Count,(page+1)*columns);index++){
                 var item=windows[index];
                 var stack=new StackPanel();
-                var frame=new TextBlock{Width=178,Height=100,Text="预览不可用",TextAlignment=TextAlignment.Center,Padding=new Thickness(0,37,0,0),Foreground=Brushes.LightGray};
-                frames.Add(frame);stack.Children.Add(frame);
-                stack.Children.Add(new TextBlock{Text=item.Title,Width=178,Margin=new Thickness(0,5,0,0),Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis});
-                var card=new Button{Content=stack,Width=188,Height=132,Margin=new Thickness(3,0,3,0),Background=Brushes.Transparent,BorderThickness=new Thickness(0),ToolTip=item.Title};
+                var frame=new TextBlock{Width=178,Height=91,Text="预览不可用",TextAlignment=TextAlignment.Center,Padding=new Thickness(0,37,0,0),Foreground=Brushes.LightGray};
+                frames.Add(frame);
+                var header=new Grid{Height=28,Width=178};
+                var caption=new TextBlock{Text=item.Title,Margin=new Thickness(3,0,29,0),VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.White,TextTrimming=TextTrimming.CharacterEllipsis};
+                header.Children.Add(caption);
+                stack.Children.Add(header);stack.Children.Add(frame);
+                var card=new Button{Content=stack,Width=188,Height=132,Background=Brushes.Transparent,BorderThickness=new Thickness(0),ToolTip=item.Title};
                 System.Windows.Automation.AutomationProperties.SetName(card,item.Title);
-                card.Click+=(s,e)=>{Close();if(RunningApps.CanActivate(item.Handle))select(item);};row.Children.Add(card);
+                card.Click+=(s,e)=>{SafeClose();if(RunningApps.CanActivate(item.Handle))select(item);};
+                var tile=new Grid{Margin=new Thickness(3,0,3,0)};
+                tile.Children.Add(card);
+                var dismiss=new Button{Content="×",Width=26,Height=24,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,5,4,0),Background=Brushes.Transparent,Foreground=Brushes.White,BorderThickness=new Thickness(0),ToolTip="关闭窗口"};
+                System.Windows.Automation.AutomationProperties.SetName(dismiss,"关闭窗口："+item.Title);
+                uint originalPid;GetWindowThreadProcessId(item.Handle,out originalPid);
+                dismiss.Click+=(s,e)=>{
+                    SafeClose();
+                    uint pid;
+                    if(GetWindowThreadProcessId(item.Handle,out pid)!=0&&pid==originalPid&&!PostMessage(item.Handle,0x0010,IntPtr.Zero,IntPtr.Zero))
+                        MessageBox.Show("该窗口未接受关闭请求。","WinBoard");
+                };
+                tile.Children.Add(dismiss);row.Children.Add(tile);
             }
             UpdateLayout();
             var hwnd=new WindowInteropHelper(this).Handle;

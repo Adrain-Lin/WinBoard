@@ -53,10 +53,12 @@ namespace WinBoard {
         [DataMember] public List<Shortcut> DockSystemItems;
         [DataMember] public bool HideTaskbarWhileRunning;
         [DataMember] public bool AutoHideDock;
+        [DataMember] public bool HideDockForAnyApp;
         [DataMember] public bool DockPositionLocked;
         [DataMember] public double? DockX;
         [DataMember] public double? DockY;
         [DataMember] public List<Shortcut> DockLayout;
+        [DataMember] public Dictionary<string,List<string>> RecentAppFiles;
     }
     public static class Storage {
         public static Preferences Normalize(Preferences p) {
@@ -276,7 +278,7 @@ namespace WinBoard {
             Application.Current.Exit+=(s,e)=>taskbarGuard.Dispose();
             Application.Current.SessionEnding+=(s,e)=>{e.Cancel=false;ExitForWindowsSession();};
             Activated+=(s,e)=>{if(dockHost!=null)Dispatcher.BeginInvoke(new Action(EnsureDockWindow));};
-            SourceInitialized+=(s,e)=>InitializeCaptureHotkeys();
+            SourceInitialized+=(s,e)=>{InitializeCaptureHotkeys();WatchDesktopClicks();};
             SourceInitialized+=(s,e)=>HwndSource.FromHwnd(new WindowInteropHelper(this).Handle).AddHook((IntPtr h,int m,IntPtr wp,IntPtr lp,ref bool handled)=>{if(m==0x11){systemSessionEnding=true;Dispatcher.BeginInvoke(new Action(ExitForWindowsSession));handled=true;return new IntPtr(1);}if(m==0x8001){Dispatcher.BeginInvoke(new Action(Quit));handled=true;}else if(!quitting && (m==0x10 || (m==0x112 && (wp.ToInt64() & 0xFFF0)==0xF020))){handled=true;Dispatcher.BeginInvoke(new Action(EnterCompact));}return IntPtr.Zero;});
             Closing+=(s,e)=>{if(!quitting){e.Cancel=true;Dispatcher.BeginInvoke(new Action(EnterCompact));} };
             StateChanged+=(s,e)=>{
@@ -633,6 +635,7 @@ namespace WinBoard {
         void BuildTray() {
             tray=new Forms.NotifyIcon{Icon=AppBrand.TrayIcon(),Text="WinBoard · 项目工作台",Visible=true};var menu=new Forms.ContextMenuStrip();
             menu.Items.Add("打开工作台",null,(s,e)=>Dispatcher.Invoke(new Action(()=>{if(compact)SwitchMode();BringBack();})));
+            menu.Items.Add("显示紧凑栏",null,(s,e)=>Dispatcher.Invoke(new Action(()=>{EnsureDockWindow();})));
             menu.Items.Add("新建项目",null,(s,e)=>Dispatcher.Invoke(new Action(()=>{if(compact)SwitchMode();BringBack();EditProject(null);})));
             menu.Items.Add("桌面组件",null,(s,e)=>Dispatcher.Invoke(new Action(WidgetManager)));
             menu.Items.Add("框选截图",null,(s,e)=>Dispatcher.Invoke(new Action(()=>TakeScreenshot(null))));
